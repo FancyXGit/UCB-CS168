@@ -38,7 +38,32 @@ class IPv4:
     dst: str
 
     def __init__(self, buffer: bytes):
-        pass  # TODO
+        # 检查是否头部完整
+        if len(buffer) < 20:
+            raise ValueError(f'packet too short: {len(buffer)}')
+
+        # 将bytes转化为string，存二进制
+        # 例如bytes是b"\x45\x01"对应字符串"01000101 00000001"(注意字符串内空格不存在)
+        # [* buffer]将buffer转为int列表
+        # 括号里面是惰性迭代器，返回的列表是字符串列表，每一个字符串都是byte，例如取出第一个，bytes对应\x45，列表int，然后按照"08b"规则，补全0到8位，按2进制，转为字符串"01000101"
+        b = "".join(format(byte, "08b") for byte in [* buffer])
+
+        # 左闭右开
+        # 对于大于1字节的数据，由于网络按照大端序存储，高位在前面，所以可以直接用int转，无需转端序
+        self.version = int(b[0:4], 2)        # 4bit
+        #存实际字节数，包里面存的是多少个4字节字
+        self.header_len = int(b[4:8], 2) * 4 # 4bit
+        self.tos = int(b[8:16], 2)           # 8bit
+        self.length = int(b[16:32], 2)       # 16bit
+        self.id = int(b[32:48], 2)           # 16bit
+        self.flags = int(b[48:51], 2)        # 3bit
+        self.frag_offset = int(b[51:64], 2)  # 13bit
+        self.ttl = int(b[64:72], 2)          # 8bit
+        self.proto = int(b[72:80], 2)        # 8bit
+        self.cksum = int(b[80:96], 2)        # 16bit
+        # 每8位拆成一个数组转为字符
+        self.src = ".".join(str(int(b[i:i+8], 2)) for i in range(96, 128, 8))          # 32bit
+        self.dst = ".".join(str(int(b[i:i+8], 2)) for i in range(128, 160, 8))         # 32bit
 
     def __str__(self) -> str:
         return f"IPv{self.version} (tos 0x{self.tos:x}, ttl {self.ttl}, " + \
@@ -60,7 +85,14 @@ class ICMP:
     cksum: int
 
     def __init__(self, buffer: bytes):
-        pass  # TODO
+        if len(buffer) < 4:
+            raise ValueError(f'packet too short: {len(buffer)}')
+
+        b = "".join(format(byte, "08b") for byte in [* buffer])
+
+        self.type = int(b[0:8], 2)      # 8bit
+        self.code = int(b[8:16], 2)     # 8bit
+        self.cksum = int(b[16:32], 2)   # 16bit
 
     def __str__(self) -> str:
         return f"ICMP (type {self.type}, code {self.code}, " + \
@@ -79,7 +111,15 @@ class UDP:
     cksum: int
 
     def __init__(self, buffer: bytes):
-        pass  # TODO
+        if len(buffer) < 8:
+            raise ValueError(f'packet too short: {len(buffer)}')
+        
+        b = "".join(format(byte, "08b") for byte in [* buffer])
+        
+        self.src_port = int(b[0:16], 2)     # 16bit
+        self.dst_port = int(b[16:32], 2)    # 16bit
+        self.len = int(b[32:48], 2)         # 16bit
+        self.cksum = int(b[48:64], 2)       # 16bit
 
     def __str__(self) -> str:
         return f"UDP (src_port {self.src_port}, dst_port {self.dst_port}, " + \
