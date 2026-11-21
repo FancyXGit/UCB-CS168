@@ -125,7 +125,20 @@ class UDP:
         return f"UDP (src_port {self.src_port}, dst_port {self.dst_port}, " + \
             f"len {self.len}, cksum 0x{self.cksum:x})"
 
-# TODO feel free to add helper functions if you'd like
+
+def add_list(res: list[list[str]], ip: str, index: int):
+    """
+    只加入不存在子列表中的IP地址
+    """
+
+    # 判断子列表是否有ip，没有则插入
+    if ip not in res[index]:
+        res[index].append(ip)
+
+def check_response(buf :bytes) -> bool:
+
+    ICMP_type = ICMP(buf[20:]).type
+    return  ICMP_type == 3 or ICMP_type == 11
 
 def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
         -> list[list[str]]:
@@ -147,10 +160,43 @@ def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
     should be included as the final element in the list.
     """
 
-    # TODO Add your implementation
+    payload = "YESSSSS"
+    res : list[list[str]] = [[] for _ in range(TRACEROUTE_MAX_TTL)]
+    end = False
+
+    import time
+
     for ttl in range(1, TRACEROUTE_MAX_TTL+1):
-        util.print_result([], ttl)
-    return []
+        for try_send in range(PROBE_ATTEMPT_COUNT):
+            # 发送
+            sendsock.set_ttl(ttl)
+            sendsock.sendto(payload.encode(), (ip, TRACEROUTE_PORT_NUMBER))
+
+            # 超时检测
+            start = time.time()
+            TIMEOUT = 2
+
+            while time.time() - start < TIMEOUT:
+                if recvsock.recv_select():
+                    buf, address = recvsock.recvfrom()
+
+                    # 不是TTL导致的忽略
+                    if not check_response(buf):
+                        continue
+
+                    # 看到目的地，标记在这之后停止
+                    if address[0] == ip:
+                        end = True
+
+                    add_list(res, address[0], ttl - 1)
+                    break
+
+        if end == True:
+                break
+
+        # 本次ttl结束，打印
+        util.print_result(res[ttl - 1], ttl)
+
 
 
 if __name__ == '__main__':
