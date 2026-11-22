@@ -135,10 +135,70 @@ def add_list(res: list[list[str]], ip: str, index: int):
     if ip not in res[index]:
         res[index].append(ip)
 
-def check_response(buf :bytes) -> bool:
+def check_response(buf :bytes, dest_ip: str, dest_port: int) -> bool:
 
-    ICMP_type = ICMP(buf[20:]).type
-    return  ICMP_type == 3 or ICMP_type == 11
+    # 对 Test-B6: 检查是否是IPv4协议
+    try:
+        IPv4_header = IPv4(buf[:20])
+    except (ValueError):
+        return False
+
+    IPv4_protocol = IPv4_header.proto
+    ICMP_start = IPv4_header.header_len
+
+    # 对 TEST-B4: IPv4的Protocol必须为1(ICMP)
+    # 对 TEST-B7: 忽略无效的UDP包
+    if IPv4_protocol != 1:
+        return False
+
+    # 对 TEST-B5: IPv4头部下面必须是有效的ICMP
+    try:
+        # 对 TEST-B8: 处理IPv4的Options
+        ICMP_header = ICMP(buf[ICMP_start:])
+    except (ValueError):
+        return False
+
+    ICMP_type = ICMP_header.type
+    ICMP_code = ICMP_header.code
+
+    # 对 TEST-B2: 忽略无效的ICMP类型，例如ping
+    if ICMP_type != 3 and ICMP_type != 11:
+        return False
+
+    # 对 TEST-B3: ICMP错误类型为11(time exceeded)则错误代码必须为0(TTL Expired)
+    if ICMP_type == 11 and ICMP_code != 0:
+        return False
+
+    # 到达主机之后检查code是否为3(Destination Port Unreachable)
+    if ICMP_type == 3 and ICMP_code != 3:
+        return False
+
+    # 检查是否是本次的应答
+    # 检查载荷的IPv4头部，在ICMP之后会附带复制一份我们发送的内容
+    Payload_IPv4_start = ICMP_start + 8
+    try:
+        Payload_IPv4_header = IPv4(buf[Payload_IPv4_start:])
+    except (ValueError):
+        return False
+    # 检查目的地地址
+    if Payload_IPv4_header.dst != dest_ip:
+        return False
+    # 检查下面是UDP头部
+    if Payload_IPv4_header.proto != 17:
+        return False
+
+    # 检查IPv4头部下面的UDP头部
+    Payload_UDP_start = Payload_IPv4_start + Payload_IPv4_header.header_len
+    try:
+        Payload_UDP_header = UDP(buf[Payload_UDP_start:])
+    except (ValueError):
+        return False
+    # 检查端口号
+    # 每一轮发送时端口号不同，依照这个区分是不是当前的端口号
+    if Payload_UDP_header.dst_port != dest_port:
+        return False
+    
+    return True
 
 def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
         -> list[list[str]]:
@@ -161,42 +221,41 @@ def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
     """
 
     payload = "YESSSSS"
-    res : list[list[str]] = [[] for _ in range(TRACEROUTE_MAX_TTL)]
+    res : list[list[str]] = []
     end = False
+    port = TRACEROUTE_PORT_NUMBER
 
-    import time
-
-    for ttl in range(1, TRACEROUTE_MAX_TTL+1):
+    for ttl in range(1, TRACEROUTE_MAX_TTL + 1):
+        res.append([])
         for try_send in range(PROBE_ATTEMPT_COUNT):
             # 发送
             sendsock.set_ttl(ttl)
-            sendsock.sendto(payload.encode(), (ip, TRACEROUTE_PORT_NUMBER))
+            sendsock.sendto(payload.encode(), (ip, port))
 
-            # 超时检测
-            start = time.time()
-            TIMEOUT = 2
+            while recvsock.recv_select():
+                buf, address = recvsock.recvfrom()
 
-            while time.time() - start < TIMEOUT:
-                if recvsock.recv_select():
-                    buf, address = recvsock.recvfrom()
+                # 不是TTL导致的忽略
+                if not check_response(buf, ip, port):
+                    continue
 
-                    # 不是TTL导致的忽略
-                    if not check_response(buf):
-                        continue
+                # 看到目的地，标记在这之后停止
+                if address[0] == ip:
+                    end = True
 
-                    # 看到目的地，标记在这之后停止
-                    if address[0] == ip:
-                        end = True
-
-                    add_list(res, address[0], ttl - 1)
-                    break
-
-        if end == True:
+                add_list(res, address[0], ttl - 1)
                 break
+
+            # 每次发送port都不一样，独立区分开
+            port = port + 1
 
         # 本次ttl结束，打印
         util.print_result(res[ttl - 1], ttl)
 
+        if end == True:
+                break
+
+    return res
 
 
 if __name__ == '__main__':
