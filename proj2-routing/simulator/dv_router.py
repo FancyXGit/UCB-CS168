@@ -132,6 +132,12 @@ class DVRouter(DVRouterBase):
         
         ##### Begin Stages 5, 9 #####
 
+        entry: TableEntry
+
+        for host, entry in list(self.table.items()):    # list复制副本防止RuntimeError: dictionary changed size during iteration
+            if apiP.current_time() > entry.expire_time:
+                self.table.pop(host)
+
         ##### End Stages 5, 9 #####
 
     def handle_route_advertisement(self, route_dst, route_latency, port):
