@@ -24,7 +24,7 @@ class DVRouter(DVRouterBase):
 
     # -----------------------------------------------
     # At most one of these should ever be on at once
-    SPLIT_HORIZON = False
+    SPLIT_HORIZON = True
     POISON_REVERSE = False
     # -----------------------------------------------
 
@@ -118,8 +118,16 @@ class DVRouter(DVRouterBase):
 
         entry: TableEntry
         for dst, entry in self.table.items():
+            latency = entry.latency
+            if latency > INFINITY:
+                latency = INFINITY
             for port in self.ports.get_all_ports():
-                self.send_route(port=port, dst=dst, latency=entry.latency)  # 这里无需加上链路的时延，由接收方加
+                if self.SPLIT_HORIZON and entry.port == port:
+                    continue
+                if self.POISON_REVERSE and entry.port == port:
+                    self.send_route(port=port, dst=dst, latency=INFINITY)
+                    continue
+                self.send_route(port=port, dst=dst, latency=latency)  # 这里无需加上链路的时延，由接收方加
 
 
         ##### End Stages 3, 6, 7, 8, 10 #####
@@ -136,7 +144,10 @@ class DVRouter(DVRouterBase):
 
         for host, entry in list(self.table.items()):    # list复制副本防止RuntimeError: dictionary changed size during iteration
             if apiP.current_time() > entry.expire_time:
-                self.table.pop(host)
+                if self.POISON_EXPIRED:
+                    self.table[host] = TableEntry(dst=host, port=entry.port, latency=INFINITY, expire_time=apiP.current_time()+self.ROUTE_TTL)
+                else:
+                    self.table.pop(host)
 
         ##### End Stages 5, 9 #####
 
