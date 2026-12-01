@@ -78,6 +78,8 @@ class DVRouter(DVRouterBase):
 
         ##### Begin Stage 1 #####
 
+        self.table[host] = TableEntry(dst=host, port=port, latency=self.ports.get_latency(port), expire_time=FOREVER)
+
         ##### End Stage 1 #####
 
     def handle_data_packet(self, packet, in_port):
@@ -92,6 +94,11 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stage 2 #####
+
+        if packet.dst in self.table:
+            entry : TableEntry = self.table[packet.dst]
+            if entry.latency < INFINITY:
+                self.send(packet, port=entry.port)
 
         ##### End Stage 2 #####
 
@@ -108,6 +115,12 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stages 3, 6, 7, 8, 10 #####
+
+        entry: TableEntry
+        for dst, entry in self.table.items():
+            for port in self.ports.get_all_ports():
+                self.send_route(port=port, dst=dst, latency=entry.latency)  # 这里无需加上链路的时延，由接收方加
+
 
         ##### End Stages 3, 6, 7, 8, 10 #####
 
@@ -132,6 +145,26 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stages 4, 10 #####
+
+        latency_sum = route_latency+self.ports.get_latency(port)
+        do_update = False
+
+        if route_dst not in self.table:
+            # 不在表里，直接更新
+            do_update = True
+        else:
+            # 在表里
+            entry : TableEntry = self.table[route_dst]
+            # 来自下一跳，一定接受
+            if port == entry.port:
+                do_update = True
+            # 更小才更新
+            elif latency_sum < entry.latency:
+                do_update = True
+
+        if do_update:
+            self.table[route_dst] = TableEntry(dst=route_dst, port=port, latency=latency_sum, expire_time=apiP.current_time()+self.ROUTE_TTL)
+
 
         ##### End Stages 4, 10 #####
 
