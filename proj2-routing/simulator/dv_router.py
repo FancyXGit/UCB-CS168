@@ -140,6 +140,10 @@ class DVRouter(DVRouterBase):
         entry: TableEntry
         for dst, entry in self.table.items():
             base_latency = min(entry.latency, INFINITY)
+
+            if single_port != None and entry.port != single_port:
+                continue
+
             for port in self.ports.get_all_ports():
                 send_latency = base_latency
                 if port == entry.port:
@@ -209,6 +213,8 @@ class DVRouter(DVRouterBase):
         ##### Begin Stage 10B #####
 
         self.history[port] = {}
+        if self.SEND_ON_LINK_UP:
+            self.send_routes(False, port)
 
         ##### End Stage 10B #####
 
@@ -225,6 +231,15 @@ class DVRouter(DVRouterBase):
 
         self.history.pop(port, None)
 
+        
+        for host, entry in list(self.table.items()):
+            if entry.port == port:
+                if self.POISON_ON_LINK_DOWN:
+                    self.table[host] = TableEntry(port=port, dst=entry.dst, latency=INFINITY, expire_time=apiP.current_time()+self.ROUTE_TTL)
+                    self.send_routes(False, port)
+                else:
+                    self.table.pop(host)
+            
         ##### End Stage 10B #####
 
     # Feel free to add any helper methods!
