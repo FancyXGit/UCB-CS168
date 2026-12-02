@@ -59,6 +59,11 @@ class DVRouter(DVRouterBase):
 
         ##### Begin Stage 10A #####
 
+        # 一个字典，键是port，值是另一个字典，键是目的地dst，值是最近通过该端口发送的entry
+        self.history = {}
+        for port in self.ports.get_all_ports():
+            self.history[port] = {}
+
         ##### End Stage 10A #####
 
     def add_static_route(self, host, port):
@@ -102,6 +107,22 @@ class DVRouter(DVRouterBase):
 
         ##### End Stage 2 #####
 
+    @staticmethod
+    def is_same_entry(entry1: TableEntry, entry2: TableEntry) -> bool:
+        """
+        只比较port, dst和latency，不比较ttl
+        """
+        return entry1.port == entry2.port and entry1.dst == entry2.dst and entry1.latency == entry2.latency
+
+    def is_same_content(self, port, content: TableEntry, dst) -> bool:
+        entry = self.history[port].get(dst)
+
+        if entry is not None and self.is_same_entry(entry, content):
+            return True
+
+        return False
+
+
     def send_routes(self, force=False, single_port=None):
         """
         Send route advertisements for all routes in the table.
@@ -118,18 +139,20 @@ class DVRouter(DVRouterBase):
 
         entry: TableEntry
         for dst, entry in self.table.items():
-            latency = entry.latency
-            if latency > INFINITY:
-                latency = INFINITY
+            base_latency = min(entry.latency, INFINITY)
             for port in self.ports.get_all_ports():
-                if self.SPLIT_HORIZON and entry.port == port:
+                send_latency = base_latency
+                if port == entry.port:
+                    if self.SPLIT_HORIZON:
+                        continue
+                    elif self.POISON_REVERSE:
+                        send_latency = INFINITY
+                new_entry = TableEntry(port=port, dst=dst, latency=send_latency, expire_time=0)
+                if not force and self.is_same_content(port=port, content=new_entry, dst=dst):
                     continue
-                if self.POISON_REVERSE and entry.port == port:
-                    self.send_route(port=port, dst=dst, latency=INFINITY)
-                    continue
-                self.send_route(port=port, dst=dst, latency=latency)  # 这里无需加上链路的时延，由接收方加
-
-
+                self.send_route(port=port, dst=dst, latency=send_latency)
+                self.history[port][dst] = new_entry
+                
         ##### End Stages 3, 6, 7, 8, 10 #####
 
     def expire_routes(self):
@@ -164,23 +187,11 @@ class DVRouter(DVRouterBase):
         ##### Begin Stages 4, 10 #####
 
         latency_sum = route_latency+self.ports.get_latency(port)
-        do_update = False
+        entry = self.table.get(route_dst)
 
-        if route_dst not in self.table:
-            # 不在表里，直接更新
-            do_update = True
-        else:
-            # 在表里
-            entry : TableEntry = self.table[route_dst]
-            # 来自下一跳，一定接受
-            if port == entry.port:
-                do_update = True
-            # 更小才更新
-            elif latency_sum < entry.latency:
-                do_update = True
-
-        if do_update:
+        if entry is None or port == entry.port or latency_sum < entry.latency:
             self.table[route_dst] = TableEntry(dst=route_dst, port=port, latency=latency_sum, expire_time=apiP.current_time()+self.ROUTE_TTL)
+            self.send_routes(force=False)
 
 
         ##### End Stages 4, 10 #####
@@ -197,6 +208,8 @@ class DVRouter(DVRouterBase):
 
         ##### Begin Stage 10B #####
 
+        self.history[port] = {}
+
         ##### End Stage 10B #####
 
     def handle_link_down(self, port):
@@ -209,6 +222,8 @@ class DVRouter(DVRouterBase):
         self.ports.remove_port(port)
 
         ##### Begin Stage 10B #####
+
+        self.history.pop(port, None)
 
         ##### End Stage 10B #####
 
