@@ -542,6 +542,22 @@ class StudentUSocket(StudentUSocketBase):
     self.bind(dev.ip_addr, 0)
 
     ## Start of Stage 1.1 ##
+    # 设置初始序列号
+    # self.snd在初始化中设置了初始序列号snd.iss为随机数
+    # 也设置了第一个未发送字节snd.nxt为iss+1，第一个未确认的字节（窗口最左侧）snd.una为iss
+    # 设置初始时UNA=NXT=ISS
+    self.snd.una = self.snd.iss
+    self.snd.nxt = self.snd.iss
+
+    # 发送SYN
+    p = self.new_packet(False, None, True)
+    self.tx(p)
+
+    # 设置状态
+    self.state = SYN_SENT
+
+    # 更新
+    self.snd.nxt = self.snd.nxt |PLUS| 1
 
     ## End of Stage 1.1 ##
 
@@ -590,6 +606,9 @@ class StudentUSocket(StudentUSocketBase):
       return
     ## Start of Stage 1.2 ##
 
+    if self.state is SYN_SENT:
+      self.handle_synsent(seg)
+
     ## End of Stage 1.2 ##
     elif self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2,
                         CLOSE_WAIT, CLOSING, LAST_ACK, TIME_WAIT):
@@ -630,13 +649,18 @@ class StudentUSocket(StudentUSocketBase):
     Performs various actions required when in the SYN_SENT state,
     still part of the 3 way handshake.
     """
+    # 只处理SYN-ACK包
+    # 检查是否是SYN包
     assert seg.SYN  # don't support SYN_RECEIVED
 
     acceptable_ack = False
+    # 如果是ACK包
     if seg.ACK:
+      # ACK <= ISS（序列号）或者ACK > NXT（下一个待发送字节），出现错误直接返回
       if seg.ack |LE| self.snd.iss or seg.ack |GT| self.snd.nxt:
         return
 
+      # UNA <= ACK <= NXT，正常状态，在SYN之后NXT=ISS+1,UNA=ISS，收到的ACK应该为ISS+1=NXT
       if self.snd.una |LE| seg.ack and seg.ack |LE| self.snd.nxt:
         acceptable_ack = True
         acked_pkts = self.retx_queue.pop_upto(seg.ack)
@@ -645,8 +669,18 @@ class StudentUSocket(StudentUSocketBase):
     if acceptable_ack:
       ## Start of Stage 1.3 ##
 
+      # 收到SYN，更新RX空间，seg.seq为对方发送的首字节序列号，nxt对应下一个希望接受的序列号，就是seq+len
+      # 由于纯SYN-ACK包PAYLOAD为空，len=0，不能加len，直接+1即可
+      self.rcv.nxt = seg.seq |PLUS| 1
+      # 收到ACK，更新TX空间，UNA = ACK
+      self.snd.una = seg.ack
+
+      # UNA >= ISS，表示确实是收到了正确的ACK
       if self.snd.una |GT| self.snd.iss:
-        pass
+        self.snd.nxt = seg.ack
+        self.state = ESTABLISHED
+        self.set_pending_ack()
+        self.update_window(seg)
 
       ## End of Stage 1.3 ##
 
