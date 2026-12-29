@@ -578,6 +578,9 @@ class StudentUSocket(StudentUSocketBase):
 
       ## Start of Stage 4.4 ##
 
+      if len(p.tcp.payload) > 0:
+        self.snd.nxt = self.snd.nxt |PLUS| len(p.tcp.payload)
+
       ## End of Stage 4.4 ##
       pass
 
@@ -781,6 +784,9 @@ class StudentUSocket(StudentUSocketBase):
     """
     ## Start of Stage 4.2 ##
 
+    # 此时假设ack按序到达
+    self.snd.una = seg.ack
+
     ## End of Stage 4.2 ##
 
 
@@ -833,6 +839,18 @@ class StudentUSocket(StudentUSocketBase):
     # fifth, check ACK field
     if self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2, CLOSE_WAIT, CLOSING):
       ## Start of Stage 4.1 ##
+
+      # UNA < ACK <= NXT表示该包是已发送但是未确认的
+      if snd.una |LT| seg.ack and seg.ack |LE| snd.nxt:  
+        self.handle_accepted_ack(seg)
+      elif seg.ack |LT| snd.una:
+        # 代表已经确认过的包
+        continue_after_ack = False
+      elif seg.ack |GT| snd.nxt:
+        # ack > nxt代表未发送的
+        return False
+      #else: ack = una 正常，自己还没发数据
+      
 
       ## End of Stage 4.1 ##
 
@@ -904,11 +922,21 @@ class StudentUSocket(StudentUSocketBase):
     bytes_sent = 0
 
     ## Start of Stage 4.3 ##
-    remaining = 0
+    window_remaining = snd.una |PLUS| snd.wnd |MINUS| snd.nxt
+    data_remaning = len(self.tx_data)
+    remaining = min(window_remaining, data_remaning)
     while remaining > 0:
 
+      # 一次最多发送self.mss大小的数据包
+      size = min(remaining, self.mss)
+      packet = self.new_packet(True, self.tx_data[:size], False)
+      self.tx(packet)
+
       num_pkts += 1
-      bytes_sent += len(payload)
+      bytes_sent += size
+
+      remaining -= size
+      self.tx_data = self.tx_data[size:]
 
     self.log.debug("sent {0} packets with {1} bytes total".format(num_pkts, bytes_sent))
     ## End of Stage 4.3 ##
