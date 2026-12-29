@@ -579,6 +579,8 @@ class StudentUSocket(StudentUSocketBase):
 
 
     if (p.tcp.SYN or p.tcp.FIN or p.tcp.payload) and not retxed:
+      p.tx_ts = self.stack.now
+      self.retx_queue.push(p)
 
       ## Start of Stage 4.4 ##
 
@@ -796,6 +798,8 @@ class StudentUSocket(StudentUSocketBase):
 
     ## Start of Stage 8.2 ##
 
+    self.retx_queue.pop_upto(seg.ack)
+
     ## End of Stage 8.2 ##
 
 
@@ -991,7 +995,11 @@ class StudentUSocket(StudentUSocketBase):
     """
 
     ## Start of Stage 8.3 ##
-    time_in_queue = 0 # modify when implemented
+    if self.retx_queue.empty():
+      return
+    
+    _, p = self.retx_queue.get_earliest_pkt() # modify when implemented
+    time_in_queue = self.stack.now - p.tx_ts
 
     ## End of Stage 8.3 ##
 
