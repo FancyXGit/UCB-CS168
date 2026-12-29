@@ -736,7 +736,7 @@ class StudentUSocket(StudentUSocketBase):
 
     R = self.stack.now - acked_pkt.tx_ts
 
-    first = self.rto == 1 and self.srtt == 0 and self.rttvar == 0
+    first = self.srtt == 0 and self.rttvar == 0 # 不判断self.rto，在此之前可能触发重传导致RTO翻倍
 
     if first:
       self.srtt = R
@@ -746,6 +746,9 @@ class StudentUSocket(StudentUSocketBase):
       self.rttvar = (1 - self.beta) * self.rttvar + self.beta * abs(self.srtt - R)
       self.srtt = (1 - self.alpha) * self.srtt + self.alpha * R
       self.rto = self.srtt + max(self.G, self.K * self.rttvar)
+
+    # 要在[self.MIN_RTO, self.MAX_RTO]之间
+    self.rto = max(self.MIN_RTO, min(self.MAX_RTO, self.rto))
 
     ## End of Stage 9.1 ##
 
