@@ -614,6 +614,12 @@ class StudentUSocket(StudentUSocketBase):
                         CLOSE_WAIT, CLOSING, LAST_ACK, TIME_WAIT):
       if self.acceptable_seg(seg, payload):
         ## Start of Stage 2.1 ##
+
+        # 如果按照顺序（即seq是rcv.nxt），接受
+        if seg.seq == self.rcv.nxt:
+          self.handle_accepted_seg(seg, payload)
+        else:
+          self.set_pending_ack()
         
         ## End of Stage 2.1 ##
         pass
@@ -712,6 +718,16 @@ class StudentUSocket(StudentUSocketBase):
       payload = payload[:rcv.wnd] # Chop to size!
 
     ## Start of Stage 2.3 ##
+
+    # 控制接收区变量
+    rcv.nxt = rcv.nxt |PLUS| len(payload)
+    rcv.wnd = rcv.wnd |MINUS| len(payload)
+
+    # 载荷传给用户
+    self.rx_data += payload
+
+    # 确认数据
+    self.set_pending_ack()
 
     ## End of Stage 2.3 ##
 
@@ -839,6 +855,9 @@ class StudentUSocket(StudentUSocketBase):
       return
 
     ## Start of Stage 2.2 ##
+
+    if self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2) and len(payload) != 0:
+      self.handle_accepted_payload(payload)
 
     ## End of Stage 2.2 ##
 
