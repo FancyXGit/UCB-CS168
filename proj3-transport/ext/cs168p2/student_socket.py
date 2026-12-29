@@ -615,16 +615,19 @@ class StudentUSocket(StudentUSocketBase):
       if self.acceptable_seg(seg, payload):
         ## Start of Stage 2.1 ##
 
-        # 如果按照顺序（即seq是rcv.nxt），接受
-        if seg.seq == self.rcv.nxt:
-          self.handle_accepted_seg(seg, payload)
-        else:
-          self.set_pending_ack()
+        # # 如果按照顺序（即seq是rcv.nxt），接受
+        # if seg.seq == self.rcv.nxt:
+        #   self.handle_accepted_seg(seg, payload)
+        # else:
+        #   self.set_pending_ack()
         
         ## End of Stage 2.1 ##
         pass
         ## Start of Stage 3.1 ##
         # you may need to remove Stage 2's code.
+
+        # 将数据包加入待处理队列
+        self.rx_queue.push(p)
 
         ## End of Stage 3.1 ##
       else:
@@ -634,6 +637,29 @@ class StudentUSocket(StudentUSocketBase):
     ## Start of Stage 3.2 ##
     # checking recv queue
     # Hint: data = packet.app[self.rcv.nxt |MINUS| packet.tcp.seq:]
+
+    # 检查是否有连续的且最前序列号正确(seq == rcv.nxt)的数据包列可以被接收
+    while True:
+      if self.rx_queue.empty():
+        # 空队列跳过
+        break
+      elif self.rx_queue.peek()[0] |GT| self.rcv.nxt:
+        # 乱序数据包到达(seq > nxt)，发送ack
+        self.set_pending_ack()
+        break
+      else:
+        # seq <= nxt
+        # 当seq < nxt时候检查seq + len 是否> nxt，如果大于说明数据包后部分有有用的没受过的信息
+        # 如果seq == nxt说明是正确的数据包
+        # 两种情况都要弹出数据包
+        s, packet = self.rx_queue.pop()
+        # 计算开头多少字节已经被收过
+        offset = self.rcv.nxt |MINUS| s
+        # 写入
+        # 如果seq == nxt：offset == 0全部放入
+        # 如果seq < nxt，但是nxt - seq < len说明有有用的信息，提取offset之后的
+        # 如果seq < nxt，但是nxt - seq >= len，此时越界直接给空数组
+        self.handle_accepted_seg(packet.tcp, packet.app[offset:])
 
     ## End of Stage 3.2 ##
 
