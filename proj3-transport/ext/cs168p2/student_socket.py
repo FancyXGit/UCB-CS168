@@ -486,6 +486,8 @@ class StudentUSocket(StudentUSocketBase):
     elif self.state is CLOSE_WAIT:
       ## Start of Stage 6.2 ##
 
+      self.fin_ctrl.set_pending(LAST_ACK)
+
       ## End of Stage 6.2 ##
       pass
     elif self.state in (CLOSING,LAST_ACK,TIME_WAIT):
@@ -818,6 +820,11 @@ class StudentUSocket(StudentUSocketBase):
 
     ## Start of Stage 6.1 ##
 
+    if self.state == ESTABLISHED:
+      self.rcv.nxt = self.rcv.nxt |PLUS| 1 |PLUS| len(seg.payload)
+      self.set_pending_ack()
+      self.state = CLOSE_WAIT
+
     ## End of Stage 6.1 ##
 
 
@@ -859,6 +866,11 @@ class StudentUSocket(StudentUSocketBase):
           self.update_window(seg)
 
     ## Start of Stage 6.3 ##
+
+    if self.state == LAST_ACK:
+      if self.fin_ctrl.acks_our_fin(seg.ack):
+        self._delete_tcb()
+
     ## Start of Stage 7.3 ##
     if self.state == FIN_WAIT_1:
       pass
